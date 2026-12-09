@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""Tiny Advent of Code helper.
+
+  ./aoc login               paste your session cookie and save it
+  ./aoc fetch               download every unlocked day that has no input yet
+  ./aoc fetch DAY           download input (if missing) + refresh examples for DAY
+
+Files land in inputs/dayNN/{input.txt, example1.txt, example2.txt, ...}.
+The input is downloaded once. `fetch DAY` always refreshes the examples, so
+run it again after solving part 1 to pick up any new part-2 examples.
+
+Session cookie lookup order: $AOC_SESSION, ~/.config/aoc/session, then a prompt.
+"""
+
+import argparse
+import datetime as dt
+import getpass
+import html
+import os
+import re
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+YEAR = int(os.environ.get("AOC_YEAR", "2026"))
+ROOT = Path(__file__).resolve().parent
+INPUTS = ROOT / "inputs"
+SESSION_FILE = Path.home() / ".config" / "aoc" / "session"
+# AoC asks automated tools to identify themselves; put your contact info in
+# AOC_USER_AGENT if you like (e.g. "github.com/you/aoc by you@example.com").
+USER_AGENT = os.environ.get("AOC_USER_AGENT", "personal aoc cli (python urllib)")
+
+
+# ------------------------------------------------------------------- session
+
+def prompt_session() -> str:
+    if not sys.stdin.isatty():
+        sys.exit(f"No session available; run ./aoc login or write your cookie to {SESSION_FILE}")
+    print("Copy the 'session' cookie value from Chrome DevTools\n"
+          "(Application > Cookies > https://adventofcode.com) and paste it here.",
+          file=sys.stderr)
+    value = getpass.getpass("session: ").strip()
+    if not value:
+        sys.exit("No cookie entered.")
+    return value
+
+
+def save_session(value: str) -> None:
+    SESSION_FILE.parent.mkdir(parents=True, exist_ok=True)
+    SESSION_FILE.touch(mode=0o600, exist_ok=True)
+    SESSION_FILE.write_text(value + "\n")
+
+
+def get_session(refresh: bool = False) -> str:
+    if env := os.environ.get("AOC_SESSION"):
+        return env
+    if not refresh and SESSION_FILE.exists():
+        return SESSION_FILE.read_text().strip()
+    value = prompt_session()
+    save_session(value)
+    return value
+
+
+# ---------------------------------------------------------------------- HTTP
+
+class AuthError(Exception):
+    pass
+
+
+def _get(url: str, session: str) -> str:
+    req = urllib.request.Request(url, headers={
+        "Cookie": f"session={session}",
+        "User-Agent": USER_AGENT,
+    })
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.read().decode()
+    except urllib.error.HTTPError as e:
+        body = e.read().decode(errors="replace")
+        if e.code in (400, 401, 500) and "log in" in body.lower():
+            raise AuthError(body.strip())
+        if e.code == 404:
+            sys.exit(f"404 for {url} - is the puzzle unlocked yet?")
+        sys.exit(f"HTTP {e.code} for {url}:\n{body.strip()}")
+
+
+def get(url: str) -> str:
+    try:
+        return _get(url, get_session())
+    except AuthError:
+        if os.environ.get("AOC_SESSION"):
+            raise SystemExit("AOC_SESSION was rejected by adventofcode.com")
+        print("Cached session rejected (expired?).", file=sys.stderr)
+        try:
+            return _get(url, get_session(refresh=True))
+        except AuthError as e:
+            sys.exit(f"Still not authorised: {e}")
+
+
+# ------------------------------------------------------------------ commands
+
+LAST_DAY = 12  # AoC has 12 puzzles per year since 2025
+
+
+def unlocked_days() -> range:
+    # Puzzles unlock at midnight US Eastern (UTC-5 in December).
+    now = dt.datetime.now(dt.timezone(dt.timedelta(hours=-5)))
+    if (now.year, now.month) < (YEAR, 12):
+        return range(1, 1)
+    if (now.year, now.month) > (YEAR, 12):
+        return range(1, LAST_DAY + 1)
+    return range(1, min(now.day, LAST_DAY) + 1)
+
+
+def extract_examples(page: str) -> list[str]:
+    blocks = re.findall(r"<pre><code>(.*?)</code></pre>", page, re.S)
+    return [html.unescape(re.sub(r"<[^>]+>", "", b)) for b in blocks]
+
+
+def cmd_fetch(args) -> None:
+    if args.day:
+        fetch_day(args.day, args.force)
+        return
+    missing = [d for d in unlocked_days()
+               if args.force or not (INPUTS / f"day{d:02d}" / "input.txt").exists()]
+    if not missing:
+        print("All unlocked inputs already downloaded.")
+    for d in missing:
+        print(f"--- day {d}")
+        fetch_day(d, args.force)
+
+
+def fetch_day(day: int, force: bool) -> None:
+    out = INPUTS / f"day{day:02d}"
+    out.mkdir(parents=True, exist_ok=True)
+    base = f"https://adventofcode.com/{YEAR}/day/{day}"
+
+    inp = out / "input.txt"
+    if inp.exists() and not force:
+        print(f"{inp.relative_to(ROOT)} already exists (use --force to re-download)")
+    else:
+        inp.write_text(get(f"{base}/input"))
+        print(f"wrote {inp.relative_to(ROOT)}")
+
+    examples = extract_examples(get(base))
+    for i, ex in enumerate(examples, 1):
+        path = out / f"example{i}.txt"
+        path.write_text(ex)
+        first = ex.splitlines()[0] if ex.strip() else ""
+        print(f"wrote {path.relative_to(ROOT)}  ({len(ex.splitlines())} lines: {first[:40]!r})")
+    if not examples:
+        print("no <pre><code> blocks found on the puzzle page")
+
+
+def cmd_login(args) -> None:
+    save_session(prompt_session())
+    print(f"Session saved to {SESSION_FILE}")
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    f = sub.add_parser("fetch", help="download input and examples for a day")
+    f.add_argument("day", type=int, nargs="?")
+    f.add_argument("--force", action="store_true", help="re-download input.txt")
+    f.set_defaults(func=cmd_fetch)
+
+    l = sub.add_parser("login", help="paste and save your session cookie")
+    l.set_defaults(func=cmd_login)
+
+    args = p.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()
