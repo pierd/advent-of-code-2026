@@ -1,6 +1,8 @@
 import AdventOfCode2026.Utils
 import AdventOfCode2026.HashMapExt
 
+open Std
+
 namespace AdventOfCode2026.Day01
 
 def parse (input : String) : List Nat :=
