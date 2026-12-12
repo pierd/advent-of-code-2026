@@ -1,3 +1,4 @@
 /target
 # AoC asks that puzzle inputs not be published
 /inputs
+/.lake
