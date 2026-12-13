@@ -13,9 +13,10 @@ def parse (input : String) : List Nat :=
 def solve (cmp : Nat -> Nat -> Bool) (input : String) : Nat :=
   HashMap.ofCounts (parse input)
     |>.toArray
-    |>.mergeSort (fun a b => cmp a.2 b.2)
+    |>.mergeSort (cmp ·.2 ·.2)
     |>.take 3
-    |>.foldl (fun acc (n, _) => acc * n) 1
+    |>.map (·.1)
+    |>.prod
 
 def part1 := solve (· >= ·)
 def part2 := solve (· <= ·)

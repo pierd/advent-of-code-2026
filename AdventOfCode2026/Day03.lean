@@ -33,11 +33,11 @@ def CoordsVec.rotate (v : CoordsVec) (times : Nat := 1) : CoordsVec :=
 #guard { dRow := 1, dColumn := 2 : CoordsVec}.rotate == { dRow := 2, dColumn := -1 : CoordsVec}
 
 theorem CoordsVec.rotate_four (v : CoordsVec) : v.rotate 4 = v := by
-  simp [CoordsVec.rotate, Int.neg_neg]
+  simp only [CoordsVec.rotate, Int.neg_neg]
 
 def Coords.addVec (o : Coords) (v : CoordsVec) : Option Coords := do
-  let row ← o.row + v.dRow |>.toNat?
-  let column ← o.column + v.dColumn |>.toNat?
+  let row ← (o.row + v.dRow).toNat?
+  let column ← (o.column + v.dColumn).toNat?
   return { row, column }
 
 def Coords.square (origin : Coords) (side : Nat) : List Coords :=
@@ -65,11 +65,10 @@ def Map.isTree (map : Map) (coords : Coords) : Bool :=
 def Map.isTreeSquare (map : Map) (x : Coords) (side : Nat) : Bool :=
   x.square side |>.all (fun coords => map.isTree coords)
 
-def Field.parse! (value : Char) : Field :=
-  match value with
+def Field.parse! : Char -> Field
   | '.' => empty
   | '#' => tree
-  | _ => panic! s!"Unknown field '{value}'"
+  | c => panic! s!"Unknown field '{c}'"
 
 def parse (input : String) : Map :=
   input.lines.map (
@@ -82,7 +81,7 @@ def parse (input : String) : Map :=
 def findTreesInRow (map : Map) (row : Nat) : Array Coords :=
   map[row]?.getD ∅
     |>.zipIdx.filter (·.fst == .tree)
-    |>.map ({ row := row, column := ·.snd })
+    |>.map ({ row, column := ·.snd })
 
 def countSquaresFromRow (map : Map) (row : Nat) : Nat :=
   let treeCoords := findTreesInRow map row
@@ -104,7 +103,7 @@ def Map.findTrees (map : Map) : Array Coords :=
   )
 
 def Map.isTreeSquareByEdge (map : Map) (first : Coords) (second : Coords) : Bool :=
-  first.squareByEdge second |>.map (·.all map.isTree) |>.getD false
+  (first.squareByEdge second).map (·.all map.isTree) |>.getD false
 
 def part2 (input : String) : Nat :=
   let map := parse input
